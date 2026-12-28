@@ -1,3 +1,5 @@
+import { largo, MAX } from './largo.js';
+
 const $ = (s) => document.querySelector(s);
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const num = (n) => n.toLocaleString('es-AR');
@@ -89,7 +91,8 @@ function accountRow(a) {
     a.last_sync && `Actualizada ${date(a.last_sync)}`,
   ].filter(Boolean);
   const main = a.status === 'connected'
-    ? `<button data-action="sync" data-id="${a.id}">Actualizar</button>`
+    ? `${a.platform === 'x' ? `<button class="primary" data-action="generate" data-id="${a.id}">Proponer posteos</button>
+      <button data-action="write" data-id="${a.id}">Escribir</button>` : ''}<button data-action="sync" data-id="${a.id}">Actualizar</button>`
     : `<button class="primary" data-action="connect" data-id="${a.id}">Conectar</button>`;
   return `<div class="account"><div><strong>@${esc(a.handle)}</strong> <span class="soft">${NET[a.platform]}</span>
     <div class="meta">${facts.map((f) => `<span>${f}</span>`).join('')}</div></div>
@@ -107,6 +110,57 @@ function postRow(p) {
     <p>${esc(p.text) || '<span class="soft">Sin texto</span>'}</p><div class="meta">${metrics}${link}</div></article>`;
 }
 
+const localTime = (iso) => {
+  const d = new Date(iso);
+  return new Date(d - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+};
+
+function draftRow(d) {
+  const a = state.accounts.find((x) => x.id === d.account_id);
+  const head = `<div class="meta"><span>@${esc(a.handle)} en ${NET[a.platform]}</span>${d.status === 'draft' ? '' : `<span>${date(d.due_at)}</span>`}</div>`;
+  const error = d.error ? `<p class="bad">${esc(d.error)}</p>` : '';
+  if (d.status !== 'draft') {
+    return `<article class="post">${head}<p>${esc(d.text)}</p>${error}<div class="row">
+      <button data-action="reopen" data-id="${d.id}">${d.status === 'queued' ? 'Cancelar y editar' : 'No está en Buffer: volver a borrador'}</button>
+      ${d.status === 'uncertain' ? `<button class="quiet" data-action="discard" data-id="${d.id}">Ya está en Buffer: quitar de acá</button>` : ''}</div></article>`;
+  }
+  return `<article class="post draft" data-draft="${d.id}">${head}
+    <textarea name="text" aria-label="Texto del posteo">${esc(d.text)}</textarea>
+    <div class="meta count">${largo(d.text)} de ${MAX}</div>${error}
+    <div class="row"><input type="datetime-local" name="due_at" aria-label="Fecha y hora" value="${localTime(d.due_at)}">
+      ${d.ai ? `<label class="check"><input type="checkbox" name="label" ${d.label ? 'checked' : ''}> Marcar en X como hecho con IA</label>` : ''}
+      <button class="primary" data-action="approve" data-id="${d.id}">Aprobar</button>
+      <button class="quiet" data-action="discard" data-id="${d.id}">Descartar</button></div></article>`;
+}
+
+function draftFields(id) {
+  const row = $(`[data-draft="${id}"]`);
+  const due = new Date(row.querySelector('[name=due_at]').value);
+  return {
+    text: row.querySelector('[name=text]').value,
+    due_at: Number.isNaN(due.getTime()) ? '' : due.toISOString(),
+    label: row.querySelector('[name=label]')?.checked,
+  };
+}
+
+// Los cambios se guardan al salir de cada campo. Las acciones esperan a que termine.
+let saving = Promise.resolve();
+document.addEventListener('change', (e) => {
+  const id = e.target.closest('[data-draft]')?.dataset.draft;
+  if (!id) return;
+  const fields = draftFields(id);
+  saving = saving.then(() => api('PUT', `/drafts/${id}`, fields)).catch((err) => notice(err.message));
+});
+document.addEventListener('input', (e) => {
+  const row = e.target.name === 'text' && e.target.closest('[data-draft]');
+  if (!row) return;
+  const n = largo(e.target.value);
+  row.querySelector('.count').textContent = `${n} de ${MAX}`;
+  row.querySelector('.count').classList.toggle('bad', n > MAX);
+});
+
+const list = (rows) => `<div class="list">${rows.join('')}</div>`;
+
 function render() {
   const persona = state.personas.find((p) => p.id === selected);
   $('#nav').innerHTML = `<button data-action="select" ${persona ? '' : 'aria-current="page"'}>Todas las cuentas</button>` +
@@ -122,6 +176,9 @@ function render() {
   const accounts = state.accounts.filter((a) => !persona || a.persona_id === persona.id);
   const ids = new Set(accounts.map((a) => a.id));
   const posts = state.posts.filter((p) => ids.has(p.account_id));
+  const pending = state.drafts.filter((d) => ids.has(d.account_id));
+  const drafts = pending.filter((d) => d.status === 'draft');
+  const queued = pending.filter((d) => d.status !== 'draft');
   const traits = persona ? [['Quién es', 'bio'], ['Voz', 'voice'], ['Temas', 'topics'], ['Evitar', 'avoid']].filter(([, k]) => persona[k]) : [];
 
   $('#main').innerHTML = `<div class="head"><h2>${persona ? esc(persona.name) : 'Todas las cuentas'}</h2>
@@ -130,6 +187,8 @@ function render() {
     ${traits.length ? `<dl>${traits.map(([t, k]) => `<dt>${t}</dt><dd>${esc(persona[k])}</dd>`).join('')}</dl>` : ''}
     <h3>Cuentas</h3>
     ${accounts.length ? `<div class="list">${accounts.map(accountRow).join('')}</div>` : `<p class="soft">${persona ? 'Todavía no tiene cuentas.' : 'Elegí una persona para agregarle cuentas.'}</p>`}
+    ${drafts.length ? `<div class="head section"><h3>Para revisar</h3>${drafts.length > 1 ? '<button data-action="approve-all">Aprobar todos</button>' : ''}</div>${list(drafts.map(draftRow))}` : ''}
+    ${queued.length ? `<h3>Programados</h3>${list(queued.map(draftRow))}` : ''}
     <h3>Últimos posteos</h3>
     ${posts.length ? `<div class="list">${posts.slice(0, 60).map(postRow).join('')}</div>` : '<p class="soft">Van a aparecer cuando conectes una cuenta y toques Actualizar.</p>'}`;
 }
@@ -194,8 +253,9 @@ function connectForm(a) {
     return;
   }
   d.innerHTML = `<h2>Conectar @${esc(a.handle)}</h2>
-    <p style="margin:12px 0 20px">Las cuentas de X se van a conectar con Buffer. Esa parte todavía no está lista.</p>
-    <button data-action="close">Cerrar</button>`;
+    <ol><li>En <a href="https://publish.buffer.com" target="_blank" rel="noopener">Buffer</a>, conectá la cuenta @${esc(a.handle)} de X.</li>
+    <li>Volvé acá y tocá Vincular.</li></ol><p class="error bad" role="alert"></p>
+    <div class="row" style="margin-top:12px"><button class="primary" data-action="link-buffer" data-id="${a.id}">Vincular</button><button data-action="close">Cancelar</button></div>`;
   d.showModal();
 }
 
@@ -222,6 +282,40 @@ const actions = {
     openForm(`¿Quitar @${esc(a.handle)}?`, '<p>Se borran su conexión y los posteos guardados acá. La cuenta sigue existiendo en la red.</p>',
       'Quitar', () => api('DELETE', `/accounts/${id}`));
   },
+  'link-buffer': async (id, button) => {
+    button.disabled = true;
+    try { await api('POST', `/accounts/${id}/buffer`); $('#dialog').close(); await reload(); } finally { button.disabled = false; }
+  },
+  generate: (id) => {
+    const a = state.accounts.find((x) => x.id === id);
+    openForm(`Proponer posteos para @${esc(a.handle)}`, `
+      <label>Cuántos<input type="number" name="count" min="1" max="10" required value="${Math.min(10, Math.max(1, a.weekly_goal))}"></label>
+      <label>Tema de esta tanda<small>Opcional. Si no, usa los temas de la persona.</small><input name="topic" maxlength="300"></label>`,
+    'Proponer', async (b) => {
+      const r = await api('POST', `/accounts/${id}/generate`, b);
+      if (r.repeated) setTimeout(() => notice(`Descarté ${r.repeated} por parecerse a otros posteos.`), 300);
+    });
+  },
+  write: async (id) => { await api('POST', `/accounts/${id}/drafts`); await reload(); },
+  approve: async (id, button) => {
+    const fields = draftFields(id);
+    button.disabled = true;
+    try { await api('POST', `/drafts/${id}/approve`, fields); } finally { await reload(); }
+  },
+  'approve-all': () => {
+    const batch = [...document.querySelectorAll('[data-draft]')].map((el) => [el.dataset.draft, draftFields(el.dataset.draft)]);
+    openForm(`¿Aprobar ${batch.length} posteos?`, '<p>Se programan en Buffer con los textos y horarios que ves. Revisalos antes: se publican solos.</p>',
+      'Aprobar todos', async () => {
+        let failed = 0;
+        for (const [id, fields] of batch) await api('POST', `/drafts/${id}/approve`, fields).catch(() => { failed++; });
+        if (failed) setTimeout(() => notice(`${failed} no se pudieron programar. Abrí cada uno para ver por qué.`), 300);
+      });
+  },
+  reopen: async (id, button) => {
+    button.disabled = true;
+    try { await api('POST', `/drafts/${id}/reopen`); } finally { await reload(); }
+  },
+  discard: async (id) => { await api('DELETE', `/drafts/${id}`); await reload(); },
   sync: async (id, button) => {
     button.disabled = true;
     button.textContent = 'Actualizando…';
@@ -232,7 +326,7 @@ const actions = {
 document.addEventListener('click', async (e) => {
   const button = e.target.closest('[data-action]');
   if (!button) return;
-  try { await actions[button.dataset.action](button.dataset.id, button); } catch (err) { notice(err.message); }
+  try { await saving; await actions[button.dataset.action](button.dataset.id, button); } catch (err) { notice(err.message); }
 });
 
 reload().catch((err) => { if (!loginShown) notice(err.message); });

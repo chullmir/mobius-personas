@@ -12,12 +12,33 @@ const dir = mkdtempSync(join(tmpdir(), 'mobius-'));
 const { publicKey, privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
 const intruder = generateKeyPairSync('rsa', { modulusLength: 2048 });
 let fake, handleApi, store, expired = false, cookie = '';
+const net = { created: [], deleted: 0, fail: null, posts: [], texts: [], prompt: null };
 
 before(async () => {
-  fake = createServer((req, res) => {
+  fake = createServer(async (req, res) => {
+    let raw = '';
+    for await (const c of req) raw += c;
     const path = req.url.split('?')[0];
     const send = (d, s = 200) => { res.writeHead(s); res.end(JSON.stringify(d)); };
     if (path === '/certs') return send({ keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'k1' }] });
+    if (path === '/v1beta/interactions') {
+      net.prompt = JSON.parse(raw);
+      return send({ status: 'completed', steps: [{ type: 'thought' }, { type: 'model_output', content: [{ type: 'text', text: JSON.stringify({ posteos: net.texts }) }] }] });
+    }
+    if (path === '/buffer') {
+      const { query, variables } = JSON.parse(raw);
+      if (query.includes('organizations')) return send({ data: { account: { organizations: [{ id: 'org' }] } } });
+      if (query.includes('channels(')) return send({ data: { channels: ['uno', 'dos'].map((n) => ({ id: `c-${n}`, name: n, service: 'twitter' })) } });
+      if (query.includes('createPost')) {
+        if (net.fail === 'corte') return res.destroy();
+        if (net.fail) return send({ data: { createPost: { message: net.fail } } });
+        net.created.push(variables.input);
+        return send({ data: { createPost: { post: { id: `b${net.created.length}` } } } });
+      }
+      if (query.includes('deletePost')) { net.deleted++; return send({ data: { deletePost: { __typename: 'DeletePostSuccess' } } }); }
+      if (query.includes('metrics {')) return send({ data: null, errors: [{ message: 'sin plan', extensions: { code: 'FORBIDDEN' } }] });
+      return send({ data: { channel: { isDisconnected: false, isLocked: false }, posts: { edges: net.posts.map((node) => ({ node })) } } });
+    }
     if (expired) return send({ error: { message: 'vencido', code: 190 } }, 400);
     if (path === '/v27.0/me') return send({ data: [{ user_id: '55', username: 'marca.ig', followers_count: 40 }] });
     if (path === '/v27.0/55/media') return send({ data: [{ id: 'm1', media_type: 'IMAGE', timestamp: '2026-12-01T10:00:00+0000', like_count: 5, comments_count: 0 }] });
@@ -26,7 +47,7 @@ before(async () => {
   await new Promise((r) => fake.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${fake.address().port}`;
   Object.assign(process.env, {
-    GOOGLE_CERTS_URL: `${base}/certs`, IG_API_BASE: base, GOOGLE_CLIENT_ID: 'cliente',
+    GOOGLE_CERTS_URL: `${base}/certs`, BUFFER_API_BASE: `${base}/buffer`, BUFFER_API_KEY: 'b', GEMINI_API_BASE: base, GEMINI_API_KEY: 'g', IG_API_BASE: base, GOOGLE_CLIENT_ID: 'cliente',
     ALLOWED_EMAILS: 'Duena@gmail.com', APP_SECRET: randomBytes(32).toString('hex'),
   });
   ({ handleApi } = await import('../lib/api.js'));
@@ -108,4 +129,69 @@ test('personas, cuentas e Instagram de punta a punta', async () => {
 
   await call('DELETE', `/personas/${persona_id}`);
   assert.deepEqual(readdirSync(dir), []);
+});
+
+test('borradores: proponer, aprobar una sola vez, cancelar y publicar', async () => {
+  const persona_id = (await call('POST', '/personas', { name: 'Seud', voice: 'seca' })).body.id;
+  for (const handle of ['uno', 'dos']) await call('POST', '/accounts', { persona_id, platform: 'x', handle, weekly_goal: 3 });
+  const account = async (h) => (await state()).accounts.find((a) => a.handle === h);
+  const [uno, dos] = [(await account('uno')).id, (await account('dos')).id];
+  for (const id of [uno, dos]) assert.equal((await call('POST', `/accounts/${id}/buffer`)).status, 200);
+
+  const a = 'El colectivo siempre llega justo cuando prendés el mate en la parada';
+  net.texts = [a, `${a}!`, 'Hoy la lluvia ordenó mejor el tránsito que cualquier semáforo'];
+  assert.deepEqual((await call('POST', `/accounts/${uno}/generate`, { count: 3 })).body, { created: 2, repeated: 1 });
+  assert.match(net.prompt.system_instruction, /seca/);
+  assert.equal(net.created.length, 0, 'proponer no publica nada');
+
+  const draft = async (t) => (await state()).drafts.find((d) => d.text.startsWith(t));
+  const d = await draft('El colectivo');
+  const approve = (x, extra = {}) => call('POST', `/drafts/${x.id}/approve`, { text: x.text, due_at: x.due_at, ...extra });
+  assert.equal((await approve(d, { text: 'a'.repeat(281) })).status, 400);
+  assert.equal((await approve(d, { due_at: '2020-01-01T00:00:00Z' })).status, 400);
+  const twice = await Promise.all([approve(d), approve(d)]);
+  assert.deepEqual(twice.map((r) => r.status).sort(), [200, 409]);
+  assert.equal(net.created.length, 1);
+  assert.deepEqual([net.created[0].channelId, net.created[0].aiAssisted, net.created[0].metadata.twitter.isAiGenerated], ['c-uno', true, true]);
+
+  await call('POST', `/accounts/${dos}/drafts`);
+  const own = (await state()).drafts.find((x) => x.account_id === dos);
+  assert.equal((await approve(own, { text: a })).status, 409, 'no repite entre cuentas');
+  assert.equal((await call('DELETE', `/accounts/${uno}`)).status, 409, 'no borra con programados');
+
+  assert.equal((await call('POST', `/drafts/${d.id}/reopen`)).status, 200);
+  assert.equal(net.deleted, 1);
+  assert.equal((await approve(d)).status, 200);
+  net.posts = [{ id: 'b2', text: d.text, status: 'sent', dueAt: d.due_at, sentAt: d.due_at, externalLink: 'https://x.com/uno/status/1' }];
+  assert.equal((await call('POST', `/accounts/${uno}/sync`)).status, 200);
+  assert.equal(await draft('El colectivo'), undefined);
+  assert.equal((await state()).posts[0].text, d.text);
+});
+
+test('si Buffer rechaza se puede reintentar; si se corta, no se duplica', async () => {
+  const d = (await state()).drafts.find((x) => x.text.startsWith('Hoy la lluvia'));
+  const approve = () => call('POST', `/drafts/${d.id}/approve`, d);
+  const status = async () => (await state()).drafts.find((x) => x.id === d.id).status;
+  net.fail = 'cola llena';
+  assert.match((await approve()).body.error, /cola llena/);
+  assert.equal(await status(), 'draft');
+  net.fail = 'corte';
+  assert.equal((await approve()).status, 502);
+  assert.equal(await status(), 'uncertain');
+  net.fail = null;
+  assert.equal((await approve()).status, 409);
+  await call('POST', `/drafts/${d.id}/reopen`);
+  assert.equal((await approve()).status, 200);
+});
+
+test('horarios: futuros, distintos y en horario argentino', async () => {
+  const { slots } = await import('../lib/drafts.js');
+  for (let n = 1; n <= 10; n++) {
+    const all = slots(n);
+    assert.equal(new Set(all).size, n, `${n} horarios`);
+    for (const s of all) {
+      assert.ok(new Date(s) > Date.now());
+      assert.ok([10, 13, 18, 20].includes((new Date(s).getUTCHours() + 21) % 24));
+    }
+  }
 });

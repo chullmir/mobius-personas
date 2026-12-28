@@ -15,6 +15,7 @@ const store = fileStore(process.env.DATA_DIR || join(root, 'data'));
 const files = {
   '/': ['index.html', 'text/html'],
   '/app.js': ['app.js', 'text/javascript'],
+  '/largo.js': ['largo.js', 'text/javascript'],
   '/style.css': ['style.css', 'text/css'],
 };
 const CSP = "default-src 'self'; img-src 'self' data:; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; connect-src 'self' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; frame-ancestors 'none'";

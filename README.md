@@ -13,6 +13,9 @@ Variables de entorno, a cargar en Netlify (nunca en el repo):
 | `GOOGLE_CLIENT_ID` | ID de cliente de OAuth, tipo Aplicación web |
 | `ALLOWED_EMAILS` | Correos con acceso, separados por coma |
 | `APP_SECRET` | Resultado de `openssl rand -hex 32` |
+| `GEMINI_API_KEY` | Clave de Google AI Studio, para los borradores |
+| `BUFFER_API_KEY` | Clave personal de Buffer, para publicar en X |
+| `GEMINI_MODEL` | Opcional. Por defecto, `gemini-helium` |
 
 En Google Cloud, el cliente de OAuth necesita como orígenes autorizados de JavaScript la dirección
 del sitio en Netlify y, para uso local, `http://localhost` y `http://localhost:4000`.
@@ -31,9 +34,19 @@ En local los datos quedan en `data/`, separados de los de producción.
 1. Crear una app de tipo Business en https://developers.facebook.com/apps y agregarle Instagram.
 2. Pasar la cuenta a profesional y dejarla pública.
 3. En "API setup with Instagram login", agregar la cuenta y generar su token.
-4. Pegarlo en el portal. Una función diaria renueva los tokens antes de que venzan.
+4. Pegarlo en el portal. Una función diaria actualiza los datos y renueva los tokens.
 
 ## X
 
-Se va a conectar por Buffer (pendiente). Las cuentas automatizadas tienen que llevar la etiqueta
-"Automated" y aclarar en la bio quién las opera: https://docs.x.com/developer-guidelines
+La cuenta se conecta en Buffer y después se vincula desde el portal. El plan gratuito admite
+3 cuentas y 10 posteos programados en cada una.
+
+1. **Proponer:** Gemini escribe borradores con la voz de la persona.
+2. **Revisar:** se corrigen el texto y el horario.
+3. **Aprobar:** recién ahí el posteo va a Buffer. Nada se publica sin aprobación.
+
+Las personas son seudónimos manejados por alguien que revisa cada texto. El portal pide a Gemini que no
+invente experiencias ni testimonios, frena textos parecidos entre cuentas y marca por defecto como
+hechos con IA los que escribió Gemini.
+
+Reglas de X: https://docs.x.com/developer-guidelines
