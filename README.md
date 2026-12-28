@@ -12,7 +12,7 @@ Variables de entorno, a cargar en Netlify (nunca en el repo):
 |---|---|
 | `GOOGLE_CLIENT_ID` | ID de cliente de OAuth, tipo Aplicación web |
 | `ALLOWED_EMAILS` | Correos con acceso, separados por coma |
-| `APP_SECRET` | Resultado de `openssl rand -hex 32` |
+| `APP_SECRET` | Solo para Instagram: cifra sus tokens. Resultado de `openssl rand -hex 32` |
 | `GEMINI_API_KEY` | Clave de Google AI Studio, para los borradores |
 | `BUFFER_API_KEY` | Clave personal de Buffer, para publicar en X |
 | `GEMINI_MODEL` | Opcional. Por defecto, `gemini-helium` |

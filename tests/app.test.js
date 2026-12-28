@@ -97,6 +97,15 @@ test('la cuenta habilitada entra, con cookie protegida', async () => {
   assert.equal((await call('GET', '/state', null, { cookie: altered })).status, 401);
 });
 
+test('el acceso funciona sin APP_SECRET', async () => {
+  const before = process.env.APP_SECRET;
+  delete process.env.APP_SECRET;
+  const r = await call('POST', '/login', { credential: idToken() });
+  assert.equal(r.status, 200);
+  assert.equal((await call('GET', '/state', null, { cookie: r.setCookie.split(';')[0] })).status, 200);
+  process.env.APP_SECRET = before;
+});
+
 test('quitar un correo corta la sesión abierta', async () => {
   const before = process.env.ALLOWED_EMAILS;
   process.env.ALLOWED_EMAILS = '';
@@ -128,7 +137,7 @@ test('personas, cuentas e Instagram de punta a punta', async () => {
   assert.equal((await find('marca.ig')).status, 'reconnect');
 
   await call('DELETE', `/personas/${persona_id}`);
-  assert.deepEqual(readdirSync(dir), []);
+  assert.deepEqual(readdirSync(dir), ['config__sesion.json']);
 });
 
 test('borradores: proponer, aprobar una sola vez, cancelar y publicar', async () => {
