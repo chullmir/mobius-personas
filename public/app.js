@@ -35,12 +35,12 @@ async function showLogin() {
   if ($('#dialog').open) $('#dialog').close();
   document.body.classList.add('login');
   $('aside').hidden = true;
-  $('#main').innerHTML = '<h2>Mobius Personas</h2><p class="soft">Entrá con una cuenta de Google habilitada.</p><div id="google"></div><p class="error bad" role="alert"></p>';
+  $('#main').innerHTML = '<h2>Mobius Personas</h2><p class="soft">Entrá con una cuenta de Google habilitada.</p><div id="boton-google"></div><p class="error bad" role="alert"></p>';
   const fail = (text) => { $('#main .error').textContent = text; };
   try {
     const { google_client_id } = await api('GET', '/config');
     if (!google_client_id) return fail('Falta configurar GOOGLE_CLIENT_ID.');
-    if (!window.google) {
+    if (!window.google?.accounts) {
       await new Promise((ok, no) => {
         const script = document.createElement('script');
         script.src = 'https://accounts.google.com/gsi/client';
@@ -59,7 +59,7 @@ async function showLogin() {
         } catch (e) { fail(e.message); }
       },
     });
-    google.accounts.id.renderButton($('#google'), { theme: 'outline', size: 'large', locale: 'es' });
+    google.accounts.id.renderButton($('#boton-google'), { theme: 'outline', size: 'large', locale: 'es' });
   } catch (e) { fail(e.message); }
 }
 
